@@ -1,160 +1,120 @@
-"""
-Unit tests for StockPulse FastAPI analytics API
-Tests all endpoints and error handling
-"""
-
-import pytest
-from fastapi.testclient import TestClient
-from unittest.mock import MagicMock, patch
-import sys
+"""Exercise FastAPI routes with a controlled SQLAlchemy session."""
+from datetime import datetime, timezone
 import os
+import sys
+from unittest.mock import MagicMock
 
-# Add services to path
+from fastapi.testclient import TestClient
+import pytest
+
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "services", "api"))
 
 
 @pytest.fixture()
-def client():
-    """FastAPI test client."""
+def db():
+    session = MagicMock()
+    session.execute.return_value.fetchall.return_value = []
+    session.execute.return_value.fetchone.return_value = None
+    session.execute.return_value.scalar.return_value = 2
+    return session
+
+
+@pytest.fixture()
+def client(db):
+    from app.db import get_db
     from app.main import app
-    return TestClient(app)
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        del app.dependency_overrides[get_db]
 
 
-class TestHealthEndpoints:
-    """Test health check endpoints."""
-    
-    def test_health_success(self, client):
-        """GET /health returns 200."""
-        response = client.get("/health")
-        assert response.status_code == 200
-        assert response.json() == {"status": "ok"}
-    
-    def test_ready_requires_db_connectivity(self, client):
-        """GET /ready checks database connectivity."""
-        response = client.get("/ready")
-        # Should pass or fail based on DB availability
-        assert response.status_code in [200, 503]
-        assert "status" in response.json() or "detail" in response.json()
+def test_health(client, db):
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "db": "ok"}
+    db.execute.assert_called_once()
 
 
-class TestSymbolsEndpoint:
-    """Test /symbols endpoint."""
-    
-    def test_get_symbols_returns_list(self, client):
-        """GET /symbols returns list of available symbols."""
-        response = client.get("/symbols")
-        assert response.status_code == 200
-        data = response.json()
-        assert isinstance(data, list)
-        # Should return 6 symbols (AAPL, MSFT, GOOG, AMZN, TSLA, NVDA)
-        assert len(data) >= 0
+def test_readiness_returns_mocked_counts(client, db):
+    db.execute.return_value.scalar.side_effect = [4, 2]
+    response = client.get("/ready")
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "checks": {"db": "ok", "stock_ticks": 4, "stock_bars_1m": 2},
+    }
 
 
-class TestTicksEndpoints:
-    """Test /ticks/* endpoints."""
-    
-    def test_get_latest_ticks(self, client):
-        """GET /ticks/latest returns latest ticks per symbol."""
-        response = client.get("/ticks/latest")
-        assert response.status_code in [200, 404]  # 404 if no data
-        if response.status_code == 200:
-            data = response.json()
-            assert isinstance(data, list)
-    
-    def test_get_latest_tick_by_symbol(self, client):
-        """GET /ticks/latest?symbol=AAPL returns specific symbol."""
-        response = client.get("/ticks/latest?symbol=AAPL")
-        assert response.status_code in [200, 404]
-    
-    def test_get_ticks_summary(self, client):
-        """GET /ticks/summary returns windowed aggregates."""
-        response = client.get("/ticks/summary?minutes=5")
-        assert response.status_code in [200, 404]
+def test_symbols(client, db):
+    db.execute.return_value.fetchall.return_value = [("AAPL",), ("MSFT",)]
+    assert client.get("/symbols").json() == {"symbols": ["AAPL", "MSFT"]}
 
 
-class TestBarsEndpoints:
-    """Test /bars/* endpoints."""
-    
-    def test_get_latest_bars(self, client):
-        """GET /bars/latest returns latest 1m bars."""
-        response = client.get("/bars/latest")
-        assert response.status_code in [200, 404]
-        if response.status_code == 200:
-            data = response.json()
-            assert isinstance(data, list)
-    
-    def test_get_bars_summary(self, client):
-        """GET /bars/summary returns period summary."""
-        response = client.get("/bars/summary?minutes=60")
-        assert response.status_code in [200, 404]
-    
-    def test_get_bars_by_symbol(self, client):
-        """GET /bars/latest?symbol=AAPL filters by symbol."""
-        response = client.get("/bars/latest?symbol=AAPL")
-        assert response.status_code in [200, 404]
+def test_latest_ticks(client, db):
+    when = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    db.execute.return_value.fetchall.return_value = [("AAPL", 190.25, 100, when)]
+    result = client.get("/ticks/latest?symbol=aapl&limit=3")
+    assert result.status_code == 200
+    assert result.json() == {
+        "symbol": "AAPL", "count": 1,
+        "ticks": [{"symbol": "AAPL", "price": 190.25, "volume": 100, "event_time": when.isoformat()}],
+    }
+    assert db.execute.call_args.args[1] == {"symbol": "AAPL", "limit": 3}
 
 
-class TestMoversEndpoint:
-    """Test /movers endpoint."""
-    
-    def test_get_movers_default(self, client):
-        """GET /movers returns top movers by default (5m)."""
-        response = client.get("/movers")
-        assert response.status_code in [200, 404]
-        if response.status_code == 200:
-            data = response.json()
-            assert isinstance(data, list)
-    
-    def test_get_movers_custom_window(self, client):
-        """GET /movers?minutes=60 returns movers for specific window."""
-        response = client.get("/movers?minutes=60")
-        assert response.status_code in [200, 404]
-    
-    def test_get_movers_limit(self, client):
-        """GET /movers?limit=3 limits results."""
-        response = client.get("/movers?limit=3")
-        assert response.status_code in [200, 404]
-        if response.status_code == 200:
-            data = response.json()
-            assert len(data) <= 3
+def test_latest_bars(client, db):
+    when = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    db.execute.return_value.fetchall.return_value = [("AAPL", when, 10, 15, 8, 13, 200, 3)]
+    result = client.get("/bars/latest?symbol=AAPL")
+    assert result.status_code == 200
+    assert result.json()["bars"] == [{
+        "symbol": "AAPL", "bucket_start": when.isoformat(),
+        "open": 10, "high": 15, "low": 8, "close": 13, "volume_sum": 200, "tick_count": 3,
+    }]
 
 
-class TestMetricsEndpoint:
-    """Test Prometheus /metrics endpoint."""
-    
-    def test_metrics_endpoint_available(self, client):
-        """GET /metrics returns Prometheus metrics."""
-        response = client.get("/metrics")
-        assert response.status_code == 200
-        # Should contain Prometheus-format metrics
-        assert "# HELP" in response.text or "# TYPE" in response.text
+@pytest.mark.parametrize("endpoint", ["/ticks/summary", "/bars/summary"])
+def test_summary_for_empty_window_returns_404(client, endpoint):
+    response = client.get(endpoint, params={"symbol": "AAPL", "minutes": 5})
+    assert response.status_code == 404
+    assert response.json()["detail"]["error"]["code"] == "NOT_FOUND"
 
 
-class TestErrorHandling:
-    """Test error responses."""
-    
-    def test_invalid_symbol_returns_404(self, client):
-        """GET /ticks/latest?symbol=INVALID returns 404."""
-        response = client.get("/ticks/latest?symbol=INVALID")
-        # May return empty list or 404 depending on implementation
-        assert response.status_code in [200, 404]
-    
-    def test_invalid_minutes_parameter(self, client):
-        """GET /movers?minutes=-5 returns validation error."""
-        response = client.get("/movers?minutes=-5")
-        assert response.status_code == 422  # Validation error
-    
-    def test_non_existent_endpoint_returns_404(self, client):
-        """GET /nonexistent returns 404."""
-        response = client.get("/nonexistent")
-        assert response.status_code == 404
+def test_movers(client, db):
+    db.execute.return_value.fetchall.return_value = [("AAPL", 10, 12, 20)]
+    response = client.get("/movers?minutes=60&limit=3")
+    assert response.status_code == 200
+    assert response.json() == {
+        "window_minutes": 60,
+        "movers": [{"symbol": "AAPL", "price_open": 10, "price_close": 12, "change_pct": 20}],
+    }
+    assert db.execute.call_args.args[1] == {"minutes": 60, "limit": 3}
 
 
-class TestCORSHeaders:
-    """Test CORS middleware."""
-    
-    def test_cors_headers_present(self, client):
-        """Response includes CORS headers."""
-        response = client.get("/health")
-        # CORS headers should be present in real deployment
-        assert response.status_code == 200
+def test_metrics_available(client):
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert "# HELP" in response.text
+
+
+@pytest.mark.parametrize("path", [
+    "/ticks/latest", "/ticks/latest?symbol=AAPL1", "/movers?minutes=-5",
+])
+def test_invalid_requests_return_422_without_querying_db(client, db, path):
+    assert client.get(path).status_code == 422
+    db.execute.assert_not_called()
+
+
+def test_missing_route_returns_404(client):
+    assert client.get("/nonexistent").status_code == 404
+
+
+def test_cors_header(client):
+    response = client.get("/health", headers={"Origin": "http://example.test"})
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "*"

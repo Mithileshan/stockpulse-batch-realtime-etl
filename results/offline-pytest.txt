@@ -1,0 +1,16 @@
+Python 3.10.11
+Command: python -m pytest -q -o addopts=
+Scope: local tests with controlled external dependencies.
+........................................................................ [ 91%]
+.......                                                                  [100%]
+============================== warnings summary ===============================
+.venv\lib\site-packages\starlette\formparsers.py:12
+  \.venv\lib\site-packages\starlette\formparsers.py:12: PendingDeprecationWarning: Please use `import python_multipart` instead.
+    import multipart
+
+.venv\lib\site-packages\starlette\testclient.py:41
+  \.venv\lib\site-packages\starlette\testclient.py:41: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    [], typing.ContextManager[anyio.abc.BlockingPortal]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+79 passed, 2 warnings in 7.56s

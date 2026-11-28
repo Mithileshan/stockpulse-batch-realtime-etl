@@ -19,11 +19,16 @@ class TestSimulatedProducer:
         import producer
         assert producer is not None
     
-    def test_generate_tick_returns_valid_dict(self, sample_tick):
-        """generate_tick returns dict with required fields."""
-        required_fields = ["symbol", "price", "volume", "event_time"]
-        for field in required_fields:
-            assert field in sample_tick
+    def test_generate_tick_returns_valid_dict(self):
+        """The simulated producer emits a normalized tick."""
+        from services.producer.producer import generate_tick
+
+        tick = generate_tick("AAPL")
+        assert set(tick) == {"symbol", "price", "volume", "event_time"}
+        assert tick["symbol"] == "AAPL"
+        assert tick["price"] > 0
+        assert tick["volume"] >= 0
+        assert datetime.fromisoformat(tick["event_time"]).tzinfo is not None
     
     def test_tick_symbol_valid(self, sample_tick):
         """Tick symbol is one of the configured symbols."""
@@ -75,9 +80,11 @@ class TestYFinanceProducer:
     @patch("yfinance.download")
     def test_fetch_data_handles_network_error(self, mock_download):
         """Producer handles network errors gracefully."""
+        from services.producer.producer_yfinance import fetch_tickers_data
+
         mock_download.side_effect = Exception("Network error")
-        # Should log error and continue
-        assert mock_download.side_effect is not None
+        assert fetch_tickers_data() is None
+        mock_download.assert_called_once()
 
 
 class TestProducerKafkaIntegration:

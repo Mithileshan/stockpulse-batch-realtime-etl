@@ -1,6 +1,6 @@
 # StockPulse — Batch & Real-Time Stock ETL
 
-Production-ready data pipeline for ingesting, processing, and serving stock market data using Redpanda (Kafka-compatible), PostgreSQL, and FastAPI. Supports both real-time tick streaming and aggregated OHLCV analytics.
+Data pipeline for ingesting, processing, and serving stock market data using Redpanda (Kafka-compatible), PostgreSQL, and FastAPI. Supports both real-time tick streaming and aggregated OHLCV analytics.
 
 [![Lint](https://github.com/Mithileshan/stockpulse-batch-realtime-etl/actions/workflows/lint.yml/badge.svg)](https://github.com/Mithileshan/stockpulse-batch-realtime-etl/actions/workflows/lint.yml)
 [![Docker Build](https://github.com/Mithileshan/stockpulse-batch-realtime-etl/actions/workflows/docker.yml/badge.svg)](https://github.com/Mithileshan/stockpulse-batch-realtime-etl/actions/workflows/docker.yml)
@@ -12,6 +12,20 @@ Production-ready data pipeline for ingesting, processing, and serving stock mark
 ![Docker](https://img.shields.io/badge/docker-compose-blue?style=flat-square)
 
 ---
+
+## Offline verification
+
+The local suite exercises simulated producer logic, yFinance error handling with a stubbed download, and FastAPI routes with a mocked SQLAlchemy session. Other assertions exercise synthetic records and mocks for consumer and aggregation behavior. All 79 tests passed. The [test receipt](results/offline-pytest.txt) records the run and two dependency deprecation warnings.
+
+Run from the repository root in PowerShell.
+
+```powershell
+py -3.10 -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements-test.txt
+.venv/Scripts/python.exe -m pytest -q -o addopts=
+```
+
+This run uses no Redpanda broker, PostgreSQL server, Docker, or market data requests. Compose and live data verification are separate.
 
 ## Architecture
 
